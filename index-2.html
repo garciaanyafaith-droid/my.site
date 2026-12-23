@@ -1,0 +1,2206 @@
+<html lang="en" style="--green-main: #79aee0; --green-border: #2c4c70; --pink-accent: #4a86c5; --page-bg: #edf4fb; --site-font: &quot;Quicksand&quot;, &quot;Fredoka&quot;, sans-serif;"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Heisei Carrd — Retro Browser Site</title>
+  <!-- Google Fonts for cute Heisei / retro web aesthetic -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&amp;family=Patrick+Hand&amp;family=Quicksand:wght@500;600;700&amp;family=VT323&amp;display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    :root {
+      --green-main: #79aee0;
+      --green-lime: #8bb8e8;
+      --green-mint: #cfe4f9;
+      --green-border: #2c4c70;
+      --cream-bg: #f8fbff;
+      --lemon-bar: #eef6fd;
+      --wheat-bg: #d4e8fa;
+      --pink-accent: #4a86c5;
+      --pink-soft: #d4e8fa;
+      --peach-accent: #3b5f85;
+      --coral-accent: #557ca6;
+      --sky-accent: #a8d5f2;
+      --text-brown: #2f435c;
+      --page-bg: #edf4fb;
+      --site-font: 'Quicksand', 'Fredoka', sans-serif;
+      --heading-font: 'Fredoka', 'Quicksand', sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--site-font);
+      color: var(--text-brown);
+      background-color: var(--page-bg);
+      padding: 18px 12px 64px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transition: background-color 0.25s ease;
+    }
+
+    /* Background patterns */
+    body.pattern-polka {
+      background-image:
+        radial-gradient(#d5e6f7 14%, transparent 15%),
+        radial-gradient(#cbe0f5 12%, transparent 13%);
+      background-size: 46px 46px;
+      background-position: 0 0, 23px 23px;
+    }
+    body.pattern-gingham {
+      background-image:
+        linear-gradient(90deg, rgba(121, 174, 224, 0.22) 50%, transparent 50%),
+        linear-gradient(rgba(121, 174, 224, 0.22) 50%, transparent 50%);
+      background-size: 36px 36px;
+    }
+    body.pattern-grid {
+      background-image:
+        linear-gradient(to right, rgba(44, 76, 112, 0.12) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(44, 76, 112, 0.12) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    body.pattern-solid {
+      background-image: none;
+    }
+
+    /* Main Browser Window Card */
+    .browser-window {
+      width: 100%;
+      max-width: 780px;
+      background: var(--cream-bg);
+      border: 3px solid var(--green-border);
+      border-radius: 22px;
+      overflow: hidden;
+      box-shadow:
+        0 10px 28px rgba(44, 76, 112, 0.18),
+        0 2px 0 rgba(255, 255, 255, 0.85) inset;
+      position: relative;
+    }
+
+    /* Top Tab Bar */
+    .tab-bar {
+      background: var(--green-main);
+      background-image:
+        radial-gradient(rgba(255, 255, 255, 0.18) 2px, transparent 2px);
+      background-size: 16px 16px;
+      padding: 10px 14px 0;
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      border-bottom: 2px solid var(--green-border);
+      flex-wrap: wrap;
+    }
+
+    .cat-mascot {
+      width: 42px;
+      height: 42px;
+      flex-shrink: 0;
+      margin-bottom: 4px;
+      margin-right: 4px;
+      filter: drop-shadow(0 1px 0 rgba(62, 107, 33, 0.35));
+      cursor: pointer;
+      transition: transform 0.2s ease;
+    }
+    .cat-mascot:hover {
+      transform: rotate(-6deg) scale(1.06);
+    }
+
+    .tabs-wrap {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      flex: 1;
+      min-width: 240px;
+    }
+
+    .browser-tab {
+      font-family: var(--heading-font);
+      font-weight: 600;
+      font-size: 0.98rem;
+      color: var(--text-brown);
+      background: #dcebfa;
+      border: 2px solid var(--green-border);
+      border-bottom: none;
+      border-radius: 14px 14px 0 0;
+      padding: 7px 18px 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.15s ease;
+      position: relative;
+      top: 0;
+      user-select: none;
+    }
+
+    .browser-tab:hover {
+      background: #eef6fd;
+    }
+
+    .browser-tab.active {
+      background: var(--cream-bg);
+      top: 2px;
+      padding-bottom: 10px;
+      z-index: 2;
+      color: #2c4c70;
+    }
+
+    /* Address Bar */
+    .address-bar {
+      background-color: var(--lemon-bar);
+      background-image:
+        linear-gradient(90deg, rgba(212, 232, 250, 0.65) 50%, transparent 50%),
+        linear-gradient(rgba(212, 232, 250, 0.65) 50%, transparent 50%);
+      background-size: 16px 16px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 2px solid var(--green-border);
+    }
+
+    .nav-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 2px solid var(--green-border);
+      background: var(--cream-bg);
+      color: var(--green-border);
+      font-weight: 700;
+      font-size: 1rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s ease;
+      flex-shrink: 0;
+    }
+    .nav-btn:hover:not(:disabled) {
+      background: var(--green-mint);
+      transform: translateY(-1px);
+    }
+    .nav-btn:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .nav-btn.spin svg {
+      animation: spinOnce 0.55s ease;
+    }
+    @keyframes spinOnce {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .url-input-box {
+      flex: 1;
+      background: #ffffff;
+      border: 2px solid var(--green-border);
+      border-radius: 999px;
+      padding: 4px 14px 4px 10px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.96rem;
+      font-weight: 600;
+      color: #3b5f85;
+      overflow: hidden;
+    }
+
+    /* Hero Banner Strip */
+    .hero-banner {
+      background:
+        repeating-linear-gradient(
+          90deg,
+          #cbe5fb,
+          #cbe5fb 16px,
+          #e4f2fd 16px,
+          #e4f2fd 32px
+        );
+      border-bottom: 2px dashed rgba(44, 76, 112, 0.3);
+      padding: 16px;
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      position: relative;
+    }
+
+    .avatar-frame {
+      width: 118px;
+      height: 118px;
+      flex-shrink: 0;
+      border-radius: 16px;
+      border: 3px solid #ffffff;
+      box-shadow: 0 0 0 2px var(--green-border), 0 4px 10px rgba(44, 76, 112, 0.16);
+      overflow: hidden;
+      background: #eef6fd;
+      position: relative;
+      cursor: pointer;
+    }
+    .avatar-frame img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .speech-cloud {
+      position: relative;
+      background: #ffffff;
+      border: 2px solid #4a86c5;
+      border-radius: 26px;
+      padding: 11px 18px;
+      font-size: 0.94rem;
+      font-weight: 600;
+      color: var(--text-brown);
+      box-shadow: 0 3px 0 rgba(44, 76, 112, 0.14);
+      flex: 1;
+    }
+    .speech-cloud::before {
+      content: "";
+      position: absolute;
+      left: -10px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 0;
+      height: 0;
+      border-top: 8px solid transparent;
+      border-bottom: 8px solid transparent;
+      border-right: 10px solid #4a86c5;
+    }
+    .speech-cloud::before {
+      content: "";
+      position: absolute;
+      left: -10px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 0;
+      height: 0;
+      border-top: 8px solid transparent;
+      border-bottom: 8px solid transparent;
+      border-right: 10px solid #9d734b;
+    }
+    .speech-cloud::after {
+      content: "";
+      position: absolute;
+      left: -7px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 0;
+      height: 0;
+      border-top: 6px solid transparent;
+      border-bottom: 6px solid transparent;
+      border-right: 8px solid #ffffff;
+    }
+
+    .sticker-badge {
+      width: 72px;
+      height: 72px;
+      flex-shrink: 0;
+      border-radius: 14px;
+      background: #fff;
+      border: 2px dashed var(--pink-accent);
+      padding: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      cursor: pointer;
+      transform: rotate(3deg);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    }
+    .sticker-badge img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 10px;
+    }
+
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 16px 5px 6px;
+      border-radius: 999px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+      background: #ffffff;
+    }
+    .pill-btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 10px rgba(90, 70, 50, 0.12);
+    }
+    .pill-btn .pill-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      flex-shrink: 0;
+    }
+    .pill-pink {
+      border: 2px dotted var(--pink-accent);
+      color: #2c4c70;
+    }
+    .pill-pink .pill-icon {
+      background: var(--pink-accent);
+    }
+    .pill-green {
+      border: 2px dotted var(--green-main);
+      color: #3b5f85;
+    }
+    .pill-green .pill-icon {
+      background: var(--green-main);
+    }
+
+    /* Pastel checkered divider */
+    .pastel-strip {
+      height: 14px;
+      background: linear-gradient(
+        90deg,
+        #cbe5fb 0 12.5%,
+        #dcebfa 12.5% 25%,
+        #eef6fd 25% 37.5%,
+        #a8d5f2 37.5% 50%,
+        #cbe5fb 50% 62.5%,
+        #dcebfa 62.5% 75%,
+        #eef6fd 75% 87.5%,
+        #a8d5f2 87.5% 100%
+      );
+      border-top: 1px solid rgba(44, 76, 112, 0.14);
+      border-bottom: 1px solid rgba(44, 76, 112, 0.14);
+    }
+
+    /* Lined Notebook Paper */
+    .notebook-area {
+      background-color: var(--cream-bg);
+      background-image: repeating-linear-gradient(
+        to bottom,
+        transparent,
+        transparent 27px,
+        #dbe9f6 28px
+      );
+      padding: 18px 16px;
+    }
+
+    .name-ribbon {
+      position: relative;
+      background: var(--pink-soft);
+      border: 2px solid #8bb8e8;
+      border-radius: 10px;
+      padding: 6px 14px 6px 46px;
+      font-family: var(--heading-font);
+      font-size: 1.4rem;
+      font-weight: 700;
+      color: #2c4c70;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .clover-badge {
+      position: absolute;
+      left: -8px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 44px;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .info-strip {
+      background: repeating-linear-gradient(
+        -45deg,
+        #cfe4f9,
+        #cfe4f9 6px,
+        #eef6fd 6px,
+        #eef6fd 12px
+      );
+      border-radius: 8px;
+      padding: 3px 10px;
+      text-align: center;
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: #3b5f85;
+      margin-bottom: 10px;
+      letter-spacing: 0.03em;
+    }
+
+    .x-divider {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 12px 0;
+      font-size: 0.85rem;
+      font-weight: 700;
+      letter-spacing: 2px;
+      user-select: none;
+      overflow: hidden;
+    }
+
+    .social-sq {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      border: 2px solid rgba(255, 255, 255, 0.9);
+      box-shadow: 0 3px 0 rgba(90, 70, 50, 0.16);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    .social-sq:hover {
+      transform: translateY(-3px) scale(1.05);
+    }
+
+    .topic-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: rgba(212, 232, 250, 0.65);
+      border-radius: 6px;
+      padding: 5px 12px 5px 0;
+      margin-bottom: 12px;
+      overflow: hidden;
+      border-bottom: 2px solid rgba(74, 134, 197, 0.45);
+    }
+    .topic-bar {
+      width: 12px;
+      height: 30px;
+      background: var(--pink-accent);
+      border-radius: 0 4px 4px 0;
+      flex-shrink: 0;
+    }
+
+    .topic-card {
+      border-radius: 14px;
+      overflow: hidden;
+      border: 3px solid #ffffff;
+      box-shadow: 0 0 0 2px #b6d3f0, 0 3px 8px rgba(44, 76, 112, 0.1);
+      aspect-ratio: 4 / 3;
+      background: #eef6fd;
+      cursor: pointer;
+      transition: transform 0.18s ease;
+    }
+    .topic-card:hover {
+      transform: scale(1.02);
+    }
+    .topic-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .notice-row {
+      font-size: 0.9rem;
+      line-height: 1.45;
+      margin-top: 10px;
+    }
+    .notice-label {
+      display: inline-block;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 0.8rem;
+      padding: 1px 8px;
+      border-radius: 6px;
+      margin-right: 6px;
+      letter-spacing: 0.02em;
+    }
+
+    /* Footer */
+    .browser-footer {
+      background: var(--green-main);
+      background-image:
+        radial-gradient(rgba(255, 255, 255, 0.18) 2px, transparent 2px);
+      background-size: 16px 16px;
+      border-top: 2px solid var(--green-border);
+      padding: 10px 14px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    .footer-pill {
+      background: var(--cream-bg);
+      border: 2px solid var(--green-border);
+      border-radius: 999px;
+      padding: 3px 22px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: #2c4c70;
+    }
+
+    /* Edit Mode Highlights */
+    body.edit-mode [data-editable] {
+      outline: 2px dashed rgba(74, 134, 197, 0.75);
+      outline-offset: 2px;
+      border-radius: 4px;
+      cursor: text;
+    }
+    body.edit-mode [data-editable]:hover {
+      background: rgba(203, 229, 251, 0.45);
+    }
+    body.edit-mode .editable-img-target {
+      outline: 2px dashed #4a86c5;
+      outline-offset: 2px;
+      position: relative;
+    }
+    body.edit-mode .editable-img-target::after {
+      content: "✎ Edit";
+      position: absolute;
+      bottom: 4px;
+      right: 4px;
+      background: rgba(44, 76, 112, 0.92);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 999px;
+      pointer-events: none;
+    }
+
+    /* Floating Edit Toggle Button */
+    .edit-fab {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 60;
+      background: var(--cream-bg);
+      border: 2px solid var(--green-border);
+      color: var(--green-border);
+      font-family: var(--heading-font);
+      font-weight: 700;
+      font-size: 0.9rem;
+      padding: 8px 16px;
+      border-radius: 999px;
+      box-shadow: 0 4px 14px rgba(62, 107, 33, 0.25);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .edit-fab:hover {
+      transform: translateY(-2px);
+      background: var(--lemon-bar);
+    }
+    .edit-fab.active {
+      background: var(--green-main);
+      color: #ffffff;
+    }
+
+    /* Edit Drawer */
+    .edit-drawer {
+      position: fixed;
+      bottom: 66px;
+      right: 18px;
+      width: 310px;
+      max-width: calc(100vw - 36px);
+      max-height: 75vh;
+      overflow-y: auto;
+      background: var(--cream-bg);
+      border: 3px solid var(--green-border);
+      border-radius: 18px;
+      box-shadow: 0 12px 32px rgba(62, 107, 33, 0.28);
+      padding: 14px;
+      z-index: 59;
+      display: none;
+    }
+    .edit-drawer.open {
+      display: block;
+    }
+
+    /* Modal Backdrop */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(62, 107, 33, 0.35);
+      backdrop-filter: blur(2px);
+      z-index: 80;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+    .modal-card {
+      background: var(--cream-bg);
+      border: 3px solid var(--green-border);
+      border-radius: 18px;
+      padding: 18px;
+      width: 100%;
+      max-width: 400px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+    }
+
+    .toast-msg {
+      position: fixed;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-20px);
+      background: var(--green-border);
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.88rem;
+      padding: 8px 18px;
+      border-radius: 999px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 100;
+    }
+    .toast-msg.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    @media (max-width: 640px) {
+      .hero-banner {
+        flex-direction: column;
+        text-align: center;
+      }
+      .speech-cloud::before,
+      .speech-cloud::after {
+        display: none;
+      }
+      .pill-row {
+        justify-content: center;
+      }
+      .sticker-badge {
+        display: none;
+      }
+      .browser-tab {
+        padding: 6px 12px 7px;
+        font-size: 0.88rem;
+      }
+    }
+  </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.m-0{margin:0px}.mb-1{margin-bottom:0.25rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mt-1{margin-top:0.25rem}.mt-2{margin-top:0.5rem}.mt-3{margin-top:0.75rem}.mt-4{margin-top:1rem}.block{display:block}.flex{display:flex}.grid{display:grid}.hidden{display:none}.h-8{height:2rem}.max-h-\[65vh\]{max-height:65vh}.w-full{width:100%}.max-w-lg{max-width:32rem}.flex-1{flex:1 1 0%}.cursor-pointer{cursor:pointer}.list-inside{list-style-position:inside}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-center{align-items:center}.items-baseline{align-items:baseline}.justify-end{justify-content:flex-end}.justify-between{justify-content:space-between}.justify-around{justify-content:space-around}.gap-1{gap:0.25rem}.gap-2{gap:0.5rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-6{gap:1.5rem}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-2{border-width:2px}.border-b-2{border-bottom-width:2px}.border-t-2{border-top-width:2px}.border-dashed{border-style:dashed}.border-\[\#2c4c70\]{--tw-border-opacity:1;border-color:rgb(44 76 112 / var(--tw-border-opacity, 1))}.border-\[\#3b5f85\]{--tw-border-opacity:1;border-color:rgb(59 95 133 / var(--tw-border-opacity, 1))}.border-\[\#3e6b21\]{--tw-border-opacity:1;border-color:rgb(62 107 33 / var(--tw-border-opacity, 1))}.border-\[\#4a86c5\]{--tw-border-opacity:1;border-color:rgb(74 134 197 / var(--tw-border-opacity, 1))}.border-\[\#8bb8e8\]{--tw-border-opacity:1;border-color:rgb(139 184 232 / var(--tw-border-opacity, 1))}.border-\[\#a8d5f2\]{--tw-border-opacity:1;border-color:rgb(168 213 242 / var(--tw-border-opacity, 1))}.border-\[\#b6d3f0\]{--tw-border-opacity:1;border-color:rgb(182 211 240 / var(--tw-border-opacity, 1))}.border-\[\#c2e5a4\]{--tw-border-opacity:1;border-color:rgb(194 229 164 / var(--tw-border-opacity, 1))}.bg-\[\#4a86c5\]{--tw-bg-opacity:1;background-color:rgb(74 134 197 / var(--tw-bg-opacity, 1))}.bg-\[\#79aee0\]{--tw-bg-opacity:1;background-color:rgb(121 174 224 / var(--tw-bg-opacity, 1))}.bg-\[\#8ec356\]{--tw-bg-opacity:1;background-color:rgb(142 195 86 / var(--tw-bg-opacity, 1))}.bg-\[\#d4e8fa\]{--tw-bg-opacity:1;background-color:rgb(212 232 250 / var(--tw-bg-opacity, 1))}.bg-\[\#eef6fd\]{--tw-bg-opacity:1;background-color:rgb(238 246 253 / var(--tw-bg-opacity, 1))}.bg-\[\#fcf4b8\]{--tw-bg-opacity:1;background-color:rgb(252 244 184 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/80{background-color:rgb(255 255 255 / 0.8)}.object-contain{object-fit:contain}.p-2{padding:0.5rem}.p-4{padding:1rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.pb-2{padding-bottom:0.5rem}.pt-1{padding-top:0.25rem}.pt-2{padding-top:0.5rem}.text-center{text-align:center}.text-\[0\.94rem\]{font-size:0.94rem}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.italic{font-style:italic}.leading-\[1\.68\]{line-height:1.68}.text-\[\#2c4c70\]{--tw-text-opacity:1;color:rgb(44 76 112 / var(--tw-text-opacity, 1))}.text-\[\#2f435c\]{--tw-text-opacity:1;color:rgb(47 67 92 / var(--tw-text-opacity, 1))}.text-\[\#3b5f85\]{--tw-text-opacity:1;color:rgb(59 95 133 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}@media (min-width: 640px){.sm\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}}@media (min-width: 768px){.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:border-r-2{border-right-width:2px}.md\:border-dashed{border-style:dashed}.md\:border-\[\#b6d3f0\]{--tw-border-opacity:1;border-color:rgb(182 211 240 / var(--tw-border-opacity, 1))}.md\:pr-5{padding-right:1.25rem}}</style></head>
+<body class="pattern-polka edit-mode">
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast-msg">Saved!</div>
+
+  <!-- Main Browser Window -->
+  <main class="browser-window" id="browserWindow">
+    <!-- Top Browser Tab Bar -->
+    <header class="tab-bar">
+      <!-- Cute Cat SVG Mascot -->
+      <div class="cat-mascot" title="Meow! Click to toggle Edit Mode" onclick="toggleEditMode()">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M14 26L11 10L25 19C28 18 36 18 39 19L53 10L50 26C54 31 55 38 52 45C48 53 40 56 32 56C24 56 16 53 12 45C9 38 10 31 14 26Z" fill="#EEF6FD" stroke="#2C4C70" stroke-width="3" stroke-linejoin="round"></path>
+          <path d="M15 21L14 14L22 19Z" fill="#A8D5F2"></path>
+          <path d="M49 21L50 14L42 19Z" fill="#A8D5F2"></path>
+          <circle cx="24" cy="36" r="3" fill="#2F435C"></circle>
+          <circle cx="40" cy="36" r="3" fill="#2F435C"></circle>
+          <circle cx="19" cy="41" r="3.5" fill="#8BB8E8" opacity="0.6"></circle>
+          <circle cx="45" cy="41" r="3.5" fill="#8BB8E8" opacity="0.6"></circle>
+          <path d="M29 40Q32 43 35 40" stroke="#2F435C" stroke-width="2.5" stroke-linecap="round"></path>
+        </svg>
+      </div>
+
+      <!-- Functional Navigation Tabs -->
+      <nav class="tabs-wrap" aria-label="Browser Tabs">
+        <button class="browser-tab active" data-tab="homepage" onclick="switchTab('homepage')">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="#8BB8E8" stroke="#2C4C70" stroke-width="2"><path d="M12 13c-1.5-2-4.5-2-5.5 0s0 4.5 2 4.5c1.5 0 2.5-1 3.5-2 1 1 2 2 3.5 2 2 0 3-2.5 2-4.5s-4-2-5.5 0z"></path><path d="M12 13c2-1.5 2-4.5 0-5.5S7.5 7.5 7.5 9.5c0 1.5 1 2.5 2 3.5"></path><path d="M12 13c2 1.5 4.5 1.5 5.5 0"></path><line x1="12" y1="15" x2="12" y2="21"></line></svg>
+          <span data-editable="true" data-key="tab1" contenteditable="true">homepage</span>
+        </button>
+        <button class="browser-tab" data-tab="about" onclick="switchTab('about')">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="#A8D5F2" stroke="#2C4C70" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+          <span data-editable="true" data-key="tab2" contenteditable="true">about me</span>
+        </button>
+        <button class="browser-tab" data-tab="artworks" onclick="switchTab('artworks')">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="#4A86C5" stroke="#2C4C70" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+          <span data-editable="true" data-key="tab3" contenteditable="true">artworks</span>
+        </button>
+      </nav>
+    </header>
+
+    <!-- Address Bar -->
+    <div class="address-bar">
+      <button class="nav-btn" id="btnBack" title="Back" onclick="goHistory(-1)">←</button>
+      <button class="nav-btn" id="btnForward" title="Forward" onclick="goHistory(1)" disabled="">→</button>
+      <button class="nav-btn" id="btnReload" title="Reload" onclick="reloadPage()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"></path><path d="M21 3v5h-5"></path></svg>
+      </button>
+      <div class="url-input-box">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="#79AEE0" stroke="#2C4C70" stroke-width="2"><circle cx="9" cy="9" r="4"></circle><circle cx="15" cy="9" r="4"></circle><circle cx="9" cy="15" r="4"></circle><circle cx="15" cy="15" r="4"></circle></svg>
+        <span data-editable="true" data-key="urlText" style="flex:1; outline:none;" contenteditable="true">https://titlehere.com</span>
+      </div>
+    </div>
+
+    <!-- TAB 1: HOMEPAGE -->
+    <section id="view-homepage" style="display: block;">
+      <!-- Hero Banner -->
+      <div class="hero-banner">
+        <div class="avatar-frame editable-img-target" onclick="handleImageClick('avatarImg')">
+          <img id="img-avatarImg" src="https://placehold.co/240x240/d4e8fa/2c4c70?text=^%E2%80%BF^" alt="Avatar">
+        </div>
+
+        <div class="flex-1 flex flex-col gap-2">
+          <div class="flex items-center gap-3">
+            <div class="speech-cloud" data-editable="true" data-key="speechText" contenteditable="true">
+              By yourname.carrd.co! Welcome to my cozy corner of the Heisei internet.
+            </div>
+            <div class="sticker-badge editable-img-target" onclick="handleImageClick('stickerImg')">
+              <img id="img-stickerImg" src="https://placehold.co/150x150/cbe5fb/2c4c70?text=%F0%9F%90%B6" alt="Sticker">
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-baseline gap-2 px-1">
+            <span class="font-bold text-xl" style="color: var(--peach-accent); font-family: var(--heading-font);" data-editable="true" data-key="welcomeWord" contenteditable="true">Welcome!</span>
+            <span class="italic text-sm font-semibold" style="color: var(--text-brown);" data-editable="true" data-key="welcomeQuote" contenteditable="true">Put a quote or small text here! (,,´ u `,,)</span>
+          </div>
+
+          <div class="flex flex-wrap gap-2 pill-row">
+            <a id="pillBtn1" class="pill-btn pill-pink" href="#about" onclick="return handleLinkClick(event, 'pill1')">
+              <span class="pill-icon">🐾</span>
+              <span id="pillLabel1">text or link here</span>
+            </a>
+            <a id="pillBtn2" class="pill-btn pill-green" href="#artworks" onclick="return handleLinkClick(event, 'pill2')">
+              <span class="pill-icon">♥</span>
+              <span id="pillLabel2">text or link here</span>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div class="pastel-strip"></div>
+
+      <!-- Two-Column Notebook Content -->
+      <div class="notebook-area grid grid-cols-1 md:grid-cols-2 gap-6">
+        <!-- Left Column -->
+        <div class="flex flex-col md:border-r-2 md:border-dashed md:border-[#b6d3f0] md:pr-5">
+          <div class="name-ribbon">
+            <div class="clover-badge">
+              <svg width="38" height="38" viewBox="0 0 40 40" fill="#8BB8E8" stroke="#2C4C70" stroke-width="2">
+                <circle cx="14" cy="14" r="8"></circle><circle cx="26" cy="14" r="8"></circle><circle cx="14" cy="26" r="8"></circle><circle cx="26" cy="26" r="8"></circle>
+                <circle cx="20" cy="20" r="4" fill="#EEF6FD"></circle>
+              </svg>
+            </div>
+            <span data-editable="true" data-key="profileName" contenteditable="true">your name</span>
+            <span style="color:#4a86c5; font-size:1.3rem;">✿</span>
+          </div>
+
+          <div class="info-strip" data-editable="true" data-key="infoLine" contenteditable="true">
+            info : info : info
+          </div>
+
+          <p class="text-[0.94rem] leading-[1.68] font-medium px-1" style="white-space: pre-line;" data-editable="true" data-key="bioText" contenteditable="true">
+            Hi! Welcome to my little digital scrapbook. I love pastel aesthetics, cozy music, pixel art, and collecting cute stickers from around the web. Feel free to click around the tabs above or turn on Edit Mode in the bottom-right corner to make this page your own!
+          </p>
+
+          <!-- Coordinated Blue Cross-Stitch X Divider -->
+          <div class="x-divider" aria-hidden="true">
+            <span style="color:#4a86c5;">✖</span>
+            <span style="color:#79aee0;">✖</span>
+            <span style="color:#8bb8e8;">✖</span>
+            <span style="color:#3b5f85;">✖</span>
+            <span style="color:#4a86c5;">✖</span>
+            <span style="color:#79aee0;">✖</span>
+            <span style="color:#8bb8e8;">✖</span>
+            <span style="color:#3b5f85;">✖</span>
+            <span style="color:#4a86c5;">✖</span>
+            <span style="color:#79aee0;">✖</span>
+            <span style="color:#8bb8e8;">✖</span>
+            <span style="color:#3b5f85;">✖</span>
+          </div>
+
+          <!-- 4 Square Social Buttons -->
+          <div class="flex items-center justify-around pt-1">
+            <button class="social-sq" style="background:#3b5f85;" title="Email / Link 1" onclick="handleLinkClick(event, 'social1')">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"></path></svg>
+            </button>
+            <button class="social-sq" style="background:#4a86c5;" title="Link 2" onclick="handleLinkClick(event, 'social2')">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"></path></svg>
+            </button>
+            <button class="social-sq" style="background:#79aee0;" title="Link 3" onclick="handleLinkClick(event, 'social3')">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"></path></svg>
+            </button>
+            <button class="social-sq" style="background:#8bb8e8;" title="Link 4" onclick="handleLinkClick(event, 'social4')">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"></path></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right Column -->
+        <div class="flex flex-col">
+          <div class="topic-header">
+            <div class="topic-bar"></div>
+            <h2 class="font-bold text-lg m-0" style="font-family: var(--heading-font);" data-editable="true" data-key="topicTitle" contenteditable="true">
+              topic/title ♪(´▽｀)
+            </h2>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 mb-2">
+            <div class="topic-card editable-img-target" onclick="handleTopicImageClick('topicImg1')">
+              <img id="img-topicImg1" src="https://placehold.co/320x240/d4e8fa/2c4c70?text=Cute+Photo+1" alt="Topic Photo 1">
+            </div>
+            <div class="topic-card editable-img-target" onclick="handleTopicImageClick('topicImg2')">
+              <img id="img-topicImg2" src="https://placehold.co/320x240/cbe5fb/2c4c70?text=Cute+Photo+2" alt="Topic Photo 2">
+            </div>
+          </div>
+
+          <div class="notice-row">
+            <span class="notice-label" style="background: #79aee0;">note:</span>
+            <span data-editable="true" data-key="noteText" contenteditable="true">Click any image when Edit Mode is ON to upload your own photos or paste an image URL!</span>
+          </div>
+
+          <div class="notice-row">
+            <span class="notice-label" style="background: #3b5f85;">warning:</span>
+            <span data-editable="true" data-key="warningText" contenteditable="true">Don't forget to export your site JSON or download standalone HTML to back up your edits.</span>
+          </div>
+
+          <div class="notice-row">
+            <span class="notice-label" style="background: #4a86c5;">news:</span>
+            <span data-editable="true" data-key="newsText" contenteditable="true">New Neocities/Heisei browser layout is live and ready to customize!</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ABOUT ME -->
+    <section id="view-about" style="display: none;">
+      <div class="notebook-area">
+        <div class="name-ribbon" style="background: #dcebfa; border-color: #8bb8e8;">
+          <div class="clover-badge">
+            <span style="font-size: 1.8rem;">⭐</span>
+          </div>
+          <span data-editable="true" data-key="aboutHeader" contenteditable="true">about me &amp; favorites</span>
+          <span style="color:#4a86c5;">✦</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+          <div class="bg-white/80 border-2 border-dashed border-[#8bb8e8] rounded-2xl p-4">
+            <h3 class="font-bold text-base mb-2" style="color: #2c4c70; font-family: var(--heading-font);" data-editable="true" data-key="likesTitle" contenteditable="true">💙 Likes</h3>
+            <ul class="list-disc list-inside space-y-1 text-sm font-semibold" data-editable="true" data-key="likesList" contenteditable="true">
+              <li>Blueberry milk &amp; iced lattes</li>
+              <li>Retro web design &amp; pixel icons</li>
+              <li>Cozy games and stationery</li>
+              <li>Clear blue skies with music</li>
+            </ul>
+          </div>
+
+          <div class="bg-white/80 border-2 border-dashed border-[#4a86c5] rounded-2xl p-4">
+            <h3 class="font-bold text-base mb-2" style="color: #3b5f85; font-family: var(--heading-font);" data-editable="true" data-key="dislikesTitle" contenteditable="true">🩵 Dislikes</h3>
+            <ul class="list-disc list-inside space-y-1 text-sm font-semibold" data-editable="true" data-key="dislikesList" contenteditable="true">
+              <li>Slow Wi-Fi connections</li>
+              <li>Boring plain white pages</li>
+              <li>Running out of notebook stickers</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="mt-4 bg-[#eef6fd] border-2 border-[#a8d5f2] rounded-2xl p-4">
+          <h3 class="font-bold text-base mb-1" style="font-family: var(--heading-font);" data-editable="true" data-key="moodTitle" contenteditable="true">Current Status / Mood</h3>
+          <p class="text-sm font-medium" data-editable="true" data-key="moodText" contenteditable="true">Currently listening to: Lo-fi Heisei Pop ♪ | Mood: Happy &amp; creative (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: ARTWORKS -->
+    <section id="view-artworks" style="display: none;">
+      <div class="notebook-area">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div class="topic-header m-0 flex-1">
+            <div class="topic-bar" style="background: var(--pink-accent);"></div>
+            <h2 class="font-bold text-lg m-0" style="font-family: var(--heading-font);" data-editable="true" data-key="artHeader" contenteditable="true">artworks &amp; gallery ♫</h2>
+          </div>
+          <button class="pill-btn pill-green" onclick="addArtworkItem()">
+            <span class="pill-icon">+</span>
+            <span>Add Artwork</span>
+          </button>
+        </div>
+
+        <div id="artworksGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-4"><div class="flex flex-col gap-1">
+          <div class="topic-card editable-img-target" style="aspect-ratio:1/1;" onclick="handleArtworkClick(0)">
+            <img src="https://placehold.co/300x300/d4e8fa/2c4c70?text=Artwork+1" alt="Pastel Sketch">
+          </div>
+          <div class="text-xs font-bold text-center truncate px-1">Pastel Sketch</div>
+        </div><div class="flex flex-col gap-1">
+          <div class="topic-card editable-img-target" style="aspect-ratio:1/1;" onclick="handleArtworkClick(1)">
+            <img src="https://placehold.co/300x300/cbe5fb/2c4c70?text=Artwork+2" alt="Clover Icon">
+          </div>
+          <div class="text-xs font-bold text-center truncate px-1">Clover Icon</div>
+        </div><div class="flex flex-col gap-1">
+          <div class="topic-card editable-img-target" style="aspect-ratio:1/1;" onclick="handleArtworkClick(2)">
+            <img src="https://placehold.co/300x300/eef6fd/2c4c70?text=Artwork+3" alt="Sunny Doodles">
+          </div>
+          <div class="text-xs font-bold text-center truncate px-1">Sunny Doodles</div>
+        </div></div>
+      </div>
+    </section>
+
+    <!-- Footer Bar -->
+    <footer class="browser-footer">
+      <div class="footer-pill" data-editable="true" data-key="footerText" contenteditable="true">by yourname.carrd.co</div>
+    </footer>
+  </main>
+
+  <!-- Floating Edit Mode Button -->
+  <button id="editFab" class="edit-fab active" onclick="toggleEditMode()">
+    <span>✎</span>
+    <span id="editFabLabel">Done Editing</span>
+  </button>
+
+  <!-- Theme & Tools Drawer -->
+  <aside id="editDrawer" class="edit-drawer open" aria-label="Theme Customizer">
+    <div class="flex items-center justify-between border-b-2 border-dashed border-[#b6d3f0] pb-2 mb-3">
+      <h3 class="font-bold text-base m-0" style="font-family: var(--heading-font);">Customize Site</h3>
+      <button class="text-sm font-bold text-[#3b5f85]" onclick="toggleEditMode()">✕</button>
+    </div>
+
+    <div class="space-y-3 text-xs font-bold">
+      <p class="text-[11px] font-semibold text-[#2f435c] bg-[#d4e8fa] p-2 rounded-lg">
+        Tip: Click any highlighted text to edit inline, or click any photo/button to update it!
+      </p>
+
+      <div class="grid grid-cols-2 gap-2">
+        <label class="flex flex-col gap-1">
+          Tab / Primary Blue
+          <input type="color" id="colorGreen" value="#79aee0" class="w-full h-8 rounded cursor-pointer border" onchange="applyTheme()">
+        </label>
+        <label class="flex flex-col gap-1">
+          Border Navy
+          <input type="color" id="colorBorder" value="#2c4c70" class="w-full h-8 rounded cursor-pointer border" onchange="applyTheme()">
+        </label>
+        <label class="flex flex-col gap-1">
+          Cobalt Accent
+          <input type="color" id="colorPink" value="#4a86c5" class="w-full h-8 rounded cursor-pointer border" onchange="applyTheme()">
+        </label>
+        <label class="flex flex-col gap-1">
+          Page Background
+          <input type="color" id="colorPageBg" value="#edf4fb" class="w-full h-8 rounded cursor-pointer border" onchange="applyTheme()">
+        </label>
+      </div>
+
+      <label class="flex flex-col gap-1">
+        Background Pattern
+        <select id="selectPattern" class="p-2 rounded-lg border-2 border-[#c2e5a4] bg-white" onchange="applyTheme()">
+          <option value="pattern-polka">Polka Dots</option>
+          <option value="pattern-gingham">Gingham Check</option>
+          <option value="pattern-grid">Notebook Grid</option>
+          <option value="pattern-solid">Solid Color</option>
+        </select>
+      </label>
+
+      <label class="flex flex-col gap-1">
+        Font Style
+        <select id="selectFont" class="p-2 rounded-lg border-2 border-[#c2e5a4] bg-white" onchange="applyTheme()">
+          <option value="'Quicksand', 'Fredoka', sans-serif">Cute Rounded (Default)</option>
+          <option value="'Patrick Hand', cursive">Handwritten Notebook</option>
+          <option value="'VT323', monospace">Retro Pixel Mono</option>
+          <option value="Georgia, serif">Classic Serif</option>
+        </select>
+      </label>
+
+      <div class="pt-2 border-t-2 border-dashed border-[#b6d3f0] flex flex-col gap-2">
+        <button class="w-full py-2 rounded-xl bg-[#4a86c5] text-white font-bold border-2 border-[#2c4c70]" onclick="exportJSON()">Export Config (JSON)</button>
+        <label class="w-full py-2 rounded-xl bg-[#d4e8fa] text-[#2c4c70] font-bold border-2 border-[#2c4c70] text-center cursor-pointer">
+          Import Config (JSON)
+          <input type="file" accept=".json" class="hidden" onchange="importJSON(event)">
+        </label>
+        <button class="w-full py-2 rounded-xl bg-[#79aee0] text-white font-bold border-2 border-[#2c4c70]" onclick="downloadHTML()">Download Standalone HTML</button>
+        <button class="w-full py-1.5 rounded-xl bg-white text-[#3b5f85] font-bold border-2 border-[#3b5f85]" onclick="resetDefaults()">Reset to Default</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Modal: Image Editor -->
+  <div id="imgModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 class="font-bold text-lg mb-3" style="font-family: var(--heading-font);">Edit Image</h3>
+      <div class="space-y-3 text-sm font-semibold">
+        <label class="block">
+          Upload from device:
+          <input type="file" id="imgFileInput" accept="image/*" class="mt-1 w-full text-xs" onchange="previewUploadImage(event)">
+        </label>
+        <label class="block">
+          Or paste Image URL:
+          <input type="url" id="imgUrlInput" placeholder="https://example.com/image.png" class="mt-1 w-full p-2 rounded-lg border-2 border-[#c2e5a4] bg-white">
+        </label>
+        <div class="flex justify-end gap-2 pt-2">
+          <button class="px-4 py-1.5 rounded-full border-2 border-[#3e6b21] bg-white" onclick="closeModal('imgModal')">Cancel</button>
+          <button class="px-4 py-1.5 rounded-full border-2 border-[#3e6b21] bg-[#8ec356] text-white" onclick="saveImageEdit()">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Link Editor -->
+  <div id="linkModal" class="modal-backdrop">
+    <div class="modal-card">
+      <h3 class="font-bold text-lg mb-3" style="font-family: var(--heading-font);">Edit Button Link</h3>
+      <div class="space-y-3 text-sm font-semibold">
+        <label class="block" id="linkLabelWrap">
+          Button Label:
+          <input type="text" id="linkLabelInput" class="mt-1 w-full p-2 rounded-lg border-2 border-[#c2e5a4] bg-white">
+        </label>
+        <label class="block">
+          Destination URL:
+          <input type="text" id="linkUrlInput" placeholder="https://..." class="mt-1 w-full p-2 rounded-lg border-2 border-[#c2e5a4] bg-white">
+        </label>
+        <div class="flex justify-end gap-2 pt-2">
+          <button class="px-4 py-1.5 rounded-full border-2 border-[#3e6b21] bg-white" onclick="closeModal('linkModal')">Cancel</button>
+          <button class="px-4 py-1.5 rounded-full border-2 border-[#3e6b21] bg-[#8ec356] text-white" onclick="saveLinkEdit()">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Lightbox -->
+  <div id="lightboxModal" class="modal-backdrop" onclick="closeModal('lightboxModal')">
+    <div class="modal-card max-w-lg text-center" onclick="event.stopPropagation()">
+      <img id="lightboxImg" src="" alt="Preview" class="w-full max-h-[65vh] object-contain rounded-xl border-2 border-[#c2e5a4] bg-white">
+      <p id="lightboxCaption" class="mt-2 font-bold text-sm"></p>
+      <button class="mt-3 px-5 py-1.5 rounded-full border-2 border-[#3e6b21] bg-[#fcf4b8] font-bold" onclick="closeModal('lightboxModal')">Close</button>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'heisei_carrd_blue_state_v1';
+
+    const DEFAULT_STATE = {
+      theme: {
+        greenMain: '#79aee0',
+        greenBorder: '#2c4c70',
+        pinkAccent: '#4a86c5',
+        pageBg: '#edf4fb',
+        pattern: 'pattern-polka',
+        font: "'Quicksand', 'Fredoka', sans-serif"
+      },
+      texts: {},
+      images: {
+        avatarImg: 'https://placehold.co/240x240/d4e8fa/2c4c70?text=^%E2%80%BF^',
+        stickerImg: 'https://placehold.co/150x150/cbe5fb/2c4c70?text=%F0%9F%90%B6',
+        topicImg1: 'https://placehold.co/320x240/d4e8fa/2c4c70?text=Cute+Photo+1',
+        topicImg2: 'https://placehold.co/320x240/cbe5fb/2c4c70?text=Cute+Photo+2'
+      },
+      links: {
+        pill1: { label: 'text or link here', url: '#about' },
+        pill2: { label: 'text or link here', url: '#artworks' },
+        social1: { label: 'Email', url: 'mailto:hello@example.com' },
+        social2: { label: 'Link 2', url: 'https://neocities.org' },
+        social3: { label: 'Link 3', url: 'https://example.com' },
+        social4: { label: 'Link 4', url: 'https://example.com' }
+      },
+      artworks: [
+        { title: 'Pastel Sketch', url: 'https://placehold.co/300x300/d4e8fa/2c4c70?text=Artwork+1' },
+        { title: 'Clover Icon', url: 'https://placehold.co/300x300/cbe5fb/2c4c70?text=Artwork+2' },
+        { title: 'Sunny Doodles', url: 'https://placehold.co/300x300/eef6fd/2c4c70?text=Artwork+3' }
+      ]
+    };
+
+    let state = JSON.parse(JSON.stringify(DEFAULT_STATE));
+    let editMode = false;
+    let currentTab = 'homepage';
+    let historyStack = ['homepage'];
+    let historyIndex = 0;
+    let activeImageKey = null;
+    let activeArtworkIdx = null;
+    let activeLinkKey = null;
+    let pendingUploadData = null;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 1800);
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          state = {
+            ...DEFAULT_STATE,
+            ...parsed,
+            theme: { ...DEFAULT_STATE.theme, ...(parsed.theme || {}) },
+            images: { ...DEFAULT_STATE.images, ...(parsed.images || {}) },
+            links: { ...DEFAULT_STATE.links, ...(parsed.links || {}) },
+            texts: parsed.texts || {},
+            artworks: Array.isArray(parsed.artworks) ? parsed.artworks : DEFAULT_STATE.artworks
+          };
+        }
+      } catch (e) {
+        console.warn('Could not load state', e);
+      }
+      renderState();
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.warn('Storage full or unavailable', e);
+      }
+    }
+
+    function renderState() {
+      // Apply theme
+      document.documentElement.style.setProperty('--green-main', state.theme.greenMain);
+      document.documentElement.style.setProperty('--green-border', state.theme.greenBorder);
+      document.documentElement.style.setProperty('--pink-accent', state.theme.pinkAccent);
+      document.documentElement.style.setProperty('--page-bg', state.theme.pageBg);
+      document.documentElement.style.setProperty('--site-font', state.theme.font);
+      document.body.className = `${state.theme.pattern} ${editMode ? 'edit-mode' : ''}`;
+
+      document.getElementById('colorGreen').value = state.theme.greenMain;
+      document.getElementById('colorBorder').value = state.theme.greenBorder;
+      document.getElementById('colorPink').value = state.theme.pinkAccent;
+      document.getElementById('colorPageBg').value = state.theme.pageBg;
+      document.getElementById('selectPattern').value = state.theme.pattern;
+      document.getElementById('selectFont').value = state.theme.font;
+
+      // Apply texts
+      document.querySelectorAll('[data-editable="true"]').forEach(el => {
+        const key = el.dataset.key;
+        if (key && state.texts[key] !== undefined) {
+          el.textContent = state.texts[key];
+        }
+      });
+
+      // Apply images
+      Object.keys(state.images).forEach(k => {
+        const img = document.getElementById('img-' + k);
+        if (img) img.src = state.images[k];
+      });
+
+      // Apply pill button labels
+      document.getElementById('pillLabel1').textContent = state.links.pill1.label;
+      document.getElementById('pillLabel2').textContent = state.links.pill2.label;
+
+      renderArtworks();
+    }
+
+    function renderArtworks() {
+      const grid = document.getElementById('artworksGrid');
+      grid.innerHTML = '';
+      state.artworks.forEach((art, idx) => {
+        const card = document.createElement('div');
+        card.className = 'flex flex-col gap-1';
+        card.innerHTML = `
+          <div class="topic-card editable-img-target" style="aspect-ratio:1/1;" onclick="handleArtworkClick(${idx})">
+            <img src="${art.url}" alt="${art.title}" />
+          </div>
+          <div class="text-xs font-bold text-center truncate px-1">${art.title}</div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    function switchTab(tab, pushHistory = true) {
+      currentTab = tab;
+      ['homepage', 'about', 'artworks'].forEach(t => {
+        document.getElementById('view-' + t).style.display = (t === tab) ? 'block' : 'none';
+      });
+      document.querySelectorAll('.browser-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+      });
+
+      if (pushHistory) {
+        historyStack = historyStack.slice(0, historyIndex + 1);
+        if (historyStack[historyStack.length - 1] !== tab) {
+          historyStack.push(tab);
+          historyIndex++;
+        }
+      }
+      updateHistoryButtons();
+    }
+
+    function goHistory(delta) {
+      const nextIdx = historyIndex + delta;
+      if (nextIdx >= 0 && nextIdx < historyStack.length) {
+        historyIndex = nextIdx;
+        switchTab(historyStack[historyIndex], false);
+      }
+    }
+
+    function updateHistoryButtons() {
+      document.getElementById('btnBack').disabled = historyIndex <= 0;
+      document.getElementById('btnForward').disabled = historyIndex >= historyStack.length - 1;
+    }
+
+    function reloadPage() {
+      const btn = document.getElementById('btnReload');
+      btn.classList.remove('spin');
+      void btn.offsetWidth;
+      btn.classList.add('spin');
+      showToast('Refreshed!');
+    }
+
+    function toggleEditMode() {
+      editMode = !editMode;
+      document.body.classList.toggle('edit-mode', editMode);
+      document.getElementById('editFab').classList.toggle('active', editMode);
+      document.getElementById('editFabLabel').textContent = editMode ? 'Done Editing' : 'Edit Mode';
+      document.getElementById('editDrawer').classList.toggle('open', editMode);
+
+      document.querySelectorAll('[data-editable="true"]').forEach(el => {
+        el.contentEditable = editMode ? 'true' : 'false';
+      });
+    }
+
+    // Inline text saving
+    document.addEventListener('input', (e) => {
+      if (editMode && e.target.dataset && e.target.dataset.editable === 'true') {
+        const key = e.target.dataset.key;
+        if (key) {
+          state.texts[key] = e.target.textContent;
+          saveState();
+        }
+      }
+    });
+
+    function applyTheme() {
+      state.theme.greenMain = document.getElementById('colorGreen').value;
+      state.theme.greenBorder = document.getElementById('colorBorder').value;
+      state.theme.pinkAccent = document.getElementById('colorPink').value;
+      state.theme.pageBg = document.getElementById('colorPageBg').value;
+      state.theme.pattern = document.getElementById('selectPattern').value;
+      state.theme.font = document.getElementById('selectFont').value;
+      saveState();
+      renderState();
+    }
+
+    // Image Editing
+    function handleImageClick(key) {
+      if (!editMode) {
+        openLightbox(state.images[key], '');
+        return;
+      }
+      activeImageKey = key;
+      activeArtworkIdx = null;
+      pendingUploadData = null;
+      document.getElementById('imgUrlInput').value = state.images[key] || '';
+      document.getElementById('imgFileInput').value = '';
+      openModal('imgModal');
+    }
+
+    function handleTopicImageClick(key) {
+      handleImageClick(key);
+    }
+
+    function handleArtworkClick(idx) {
+      const art = state.artworks[idx];
+      if (!editMode) {
+        openLightbox(art.url, art.title);
+        return;
+      }
+      activeArtworkIdx = idx;
+      activeImageKey = null;
+      pendingUploadData = null;
+      document.getElementById('imgUrlInput').value = art.url;
+      document.getElementById('imgFileInput').value = '';
+      openModal('imgModal');
+    }
+
+    function previewUploadImage(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        pendingUploadData = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function saveImageEdit() {
+      const urlVal = pendingUploadData || document.getElementById('imgUrlInput').value.trim();
+      if (urlVal) {
+        if (activeImageKey) {
+          state.images[activeImageKey] = urlVal;
+        } else if (activeArtworkIdx !== null) {
+          state.artworks[activeArtworkIdx].url = urlVal;
+        }
+        saveState();
+        renderState();
+        showToast('Image updated!');
+      }
+      closeModal('imgModal');
+    }
+
+    function addArtworkItem() {
+      state.artworks.push({
+        title: 'New Artwork ' + (state.artworks.length + 1),
+        url: 'https://placehold.co/300x300/f3e5f5/5a4632?text=New+Art'
+      });
+      saveState();
+      renderArtworks();
+      showToast('Added artwork slot!');
+    }
+
+    // Link Editing
+    function handleLinkClick(event, key) {
+      event.preventDefault();
+      if (editMode) {
+        activeLinkKey = key;
+        const link = state.links[key];
+        document.getElementById('linkLabelWrap').style.display = key.startsWith('pill') ? 'block' : 'none';
+        document.getElementById('linkLabelInput').value = link.label;
+        document.getElementById('linkUrlInput').value = link.url;
+        openModal('linkModal');
+        return false;
+      }
+      const url = state.links[key].url;
+      if (url === '#about') switchTab('about');
+      else if (url === '#artworks') switchTab('artworks');
+      else if (url) window.open(url, '_blank', 'noopener');
+      return false;
+    }
+
+    function saveLinkEdit() {
+      if (activeLinkKey) {
+        state.links[activeLinkKey].url = document.getElementById('linkUrlInput').value.trim();
+        if (activeLinkKey.startsWith('pill')) {
+          state.links[activeLinkKey].label = document.getElementById('linkLabelInput').value.trim() || 'link';
+        }
+        saveState();
+        renderState();
+        showToast('Link saved!');
+      }
+      closeModal('linkModal');
+    }
+
+    // Lightbox & Modals
+    function openLightbox(src, caption) {
+      document.getElementById('lightboxImg').src = src;
+      document.getElementById('lightboxCaption').textContent = caption || '';
+      openModal('lightboxModal');
+    }
+    function openModal(id) {
+      document.getElementById(id).classList.add('open');
+    }
+    function closeModal(id) {
+      document.getElementById(id).classList.remove('open');
+    }
+
+    // Export / Import / Download HTML / Reset
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'heisei-carrd-config.json';
+      a.click();
+      showToast('Exported JSON!');
+    }
+
+    function importJSON(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          state = JSON.parse(e.target.result);
+          saveState();
+          renderState();
+          showToast('Config imported!');
+        } catch (err) {
+          showToast('Invalid JSON file');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function downloadHTML() {
+      const blob = new Blob([document.documentElement.outerHTML], { type: 'text/html' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'index.html';
+      a.click();
+      showToast('Downloaded index.html!');
+    }
+
+    function resetDefaults() {
+      localStorage.removeItem(STORAGE_KEY);
+      state = JSON.parse(JSON.stringify(DEFAULT_STATE));
+      renderState();
+      showToast('Reset to defaults!');
+    }
+
+    // Initialize
+    loadState();
+  </script>
+
+</body></html>
